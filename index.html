@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EnvGuard — Client-Side .env Linter & Example Generator</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --panel: #161b22;
+      --border: #30363d;
+      --text: #c9d1d9;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --warn: #d29922;
+      --err: #f85149;
+      --ok: #3fb950;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+    }
+    .container { max-width: 1100px; margin: 0 auto; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 16px;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    h1 { font-size: 20px; margin: 0; }
+    .badge {
+      font-size: 12px;
+      padding: 4px 10px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      color: var(--ok);
+    }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+    }
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    textarea {
+      width: 100%;
+      height: 320px;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px;
+      resize: vertical;
+    }
+    button {
+      background: #21262d;
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    button:hover { border-color: var(--accent); color: var(--accent); }
+    .issues {
+      margin-top: 16px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+    }
+    .issue-item {
+      padding: 8px 10px;
+      border-radius: 6px;
+      margin-bottom: 8px;
+      font-size: 13px;
+      border-left: 3px solid var(--warn);
+      background: rgba(210, 153, 34, 0.08);
+    }
+    .issue-item.err { border-left-color: var(--err); background: rgba(248, 81, 73, 0.08); }
+    .issue-item.ok { border-left-color: var(--ok); background: rgba(63, 185, 80, 0.08); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>EnvGuard</h1>
+        <small style="color: var(--muted);">Zero-backend .env validator, secret detector &amp; .env.example generator</small>
+      </div>
+      <span class="badge">100% Local • No Network Requests</span>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <div class="card-header">
+          <span>Input (.env)</span>
+          <button onclick="loadSample()">Load Sample</button>
+        </div>
+        <textarea id="envInput" placeholder="Paste your .env contents here..." oninput="analyze()"></textarea>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span>Generated (.env.example)</span>
+          <button id="copyBtn" onclick="copyExample()">Copy Output</button>
+        </div>
+        <textarea id="envOutput" readonly></textarea>
+      </div>
+    </div>
+
+    <div class="issues">
+      <div class="card-header"><span>Diagnostics &amp; Lint Checks</span><span id="stats">0 keys</span></div>
+      <div id="diagnostics"></div>
+    </div>
+  </div>
+
+  <script>
+    const SECRET_HINTS = ['SECRET', 'KEY', 'TOKEN', 'PASSWORD', 'PASS', 'PRIVATE', 'AUTH', 'CREDENTIAL'];
+
+    function analyze() {
+      const raw = document.getElementById('envInput').value;
+      const lines = raw.split(/\r?\n/);
+      const seen = new Map();
+      const diagnostics = [];
+      const exampleLines = [];
+      let validKeys = 0;
+
+      lines.forEach((line, idx) => {
+        const lineNum = idx + 1;
+        const trimmed = line.trim();
+
+        if (!trimmed || trimmed.startsWith('#')) {
+          exampleLines.push(line);
+          return;
+        }
+
+        const eqIndex = line.indexOf('=');
+        if (eqIndex === -1) {
+          diagnostics.push({ type: 'err', msg: `Line ${lineNum}: Missing '=' assignment.` });
+          exampleLines.push(`# INVALID: ${line}`);
+          return;
+        }
+
+        const key = line.slice(0, eqIndex).trim();
+        const val = line.slice(eqIndex + 1).trim();
+
+        if (!/^[A-Z_][A-Z0-9_]*$/i.test(key)) {
+          diagnostics.push({ type: 'warn', msg: `Line ${lineNum}: Non-standard variable name "${key}".` });
+        }
+
+        if (seen.has(key)) {
+          diagnostics.push({ type: 'err', msg: `Line ${lineNum}: Duplicate key "${key}" (first defined on line ${seen.get(key)}).` });
+        } else {
+          seen.set(key, lineNum);
+          validKeys++;
+        }
+
+        if (/\s/.test(val) && !/^["'].*["']$/.test(val)) {
+          diagnostics.push({ type: 'warn', msg: `Line ${lineNum}: Value for "${key}" contains spaces without quotes.` });
+        }
+
+        const isSecret = SECRET_HINTS.some(h => key.toUpperCase().includes(h));
+        if (isSecret && val.length > 0 && val.length < 12) {
+          diagnostics.push({ type: 'warn', msg: `Line ${lineNum}: "${key}" looks like a secret but is unusually short.` });
+        }
+
+        if (isSecret) {
+          exampleLines.push(`${key}=`);
+        } else if (/^\d+$/.test(val)) {
+          exampleLines.push(`${key}=${val}`);
+        } else if (val === 'true' || val === 'false') {
+          exampleLines.push(`${key}=${val}`);
+        } else {
+          exampleLines.push(`${key}=your_${key.toLowerCase()}_here`);
+        }
+      });
+
+      document.getElementById('envOutput').value = exampleLines.join('\n');
+      document.getElementById('stats').textContent = `${validKeys} valid keys`;
+
+      const diagEl = document.getElementById('diagnostics');
+      if (diagnostics.length === 0) {
+        diagEl.innerHTML = `<div class="issue-item ok">No syntax issues or duplicate keys found.</div>`;
+      } else {
+        diagEl.innerHTML = diagnostics.map(d => `<div class="issue-item ${d.type}">${d.msg}</div>`).join('');
+      }
+    }
+
+    function copyExample() {
+      const out = document.getElementById('envOutput');
+      out.select();
+      navigator.clipboard.writeText(out.value);
+      const btn = document.getElementById('copyBtn');
+      btn.textContent = 'Copied!';
+      setTimeout(() => btn.textContent = 'Copy Output', 1500);
+    }
+
+    function loadSample() {
+      document.getElementById('envInput').value =
+`# App configuration
+NODE_ENV=production
+PORT=8080
+APP_NAME=My Service Without Quotes
+DATABASE_URL=postgres://user:pass@localhost:5432/app
+JWT_SECRET=12345
+PORT=3000`;
+      analyze();
+    }
+
+    loadSample();
+  </script>
+</body>
+</html>
